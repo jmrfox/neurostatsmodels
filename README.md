@@ -29,6 +29,12 @@ Edit S2 (spike-triggered average and covariance):
 uv run marimo edit marimo/s02_sta_stc/sta_stc.py
 ```
 
+Edit S3 (Poisson GLMs, coupling):
+
+```bash
+uv run marimo edit marimo/s03_poisson_glm/poisson_glm.py
+```
+
 Edit Project 1 (ITD / Fisher information):
 
 ```bash
