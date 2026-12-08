@@ -1,6 +1,6 @@
-# Computational Neuroscience Models
+# neurostatsmodels
 
-Space for computational neuroscience models and simulations.
+Tutorials for learning neural data science and modeling. See [`CURRICULUM.md`](CURRICULUM.md) for the three tracks, the learning order, and the status of each tutorial.
 
 ## Setup
 
