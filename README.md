@@ -23,6 +23,12 @@ Edit S1 (point processes, time rescaling):
 uv run marimo edit marimo/s01_point_processes/point_processes.py
 ```
 
+Edit S2 (spike-triggered average and covariance):
+
+```bash
+uv run marimo edit marimo/s02_sta_stc/sta_stc.py
+```
+
 Edit Project 1 (ITD / Fisher information):
 
 ```bash
