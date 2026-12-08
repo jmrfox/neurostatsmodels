@@ -19,7 +19,7 @@ fit against ground truth *before* touching real data.
 
 | ID | Tutorial | Builds on | Status | Notebook |
 |----|----------|-----------|--------|----------|
-| S1 | Spike trains as point processes | — | planned | `marimo/s01_point_processes/` |
+| S1 | Spike trains as point processes | — | built (synthetic; real-data step pending) | `marimo/s01_point_processes/` |
 | S2 | Spike-triggered average and covariance | S1 | planned | |
 | S3 | Poisson GLMs | S1, S2 | planned | |
 | S4 | Regularization and MAP estimates | S3 | planned | |

@@ -17,6 +17,12 @@ uv sync
 
 Interactivity: marimo `mo.ui` widgets, plus [wigglystuff](https://koaning.github.io/wigglystuff/) via `mo.ui.anywidget(...)`.
 
+Edit S1 (point processes, time rescaling):
+
+```bash
+uv run marimo edit marimo/s01_point_processes/point_processes.py
+```
+
 Edit Project 1 (ITD / Fisher information):
 
 ```bash
