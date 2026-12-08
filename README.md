@@ -35,6 +35,12 @@ Edit Project 10 (E/I network regimes):
 uv run marimo edit marimo/p10_ei_regimes/ei_regimes.py
 ```
 
+Edit Project 11 (persistent activity / bistability):
+
+```bash
+uv run marimo edit marimo/p11_persistent_activity/persistent_activity.py
+```
+
 Optional intro tutorial:
 
 ```bash

@@ -73,6 +73,8 @@ def _(
     start_scope,
     welch,
 ):
+    from neurostatsmodels.plotting import SpikingRNNStructure
+
     # Fixed LIF and input constants. Sliders cover the couplings the project varies.
     TAU_M_MS = 20.0
     EL_MV = -70.0
@@ -181,7 +183,17 @@ def _(
         external = PoissonInput(group, "I_syn", N_EXT, float(nu_ext_hz) * Hz, weight=W_EXT_MV * mV)
         spikes = SpikeMonitor(group)
         Network(group, syn_e, syn_i, external, spikes).run(float(duration_ms) * ms, report=None)
-        return np.asarray(spikes.t / second), np.asarray(spikes.i, dtype=int), n_e, n
+        pre_e, post_e = SpikingRNNStructure.brian_indices(syn_e)
+        pre_i, post_i = SpikingRNNStructure.brian_indices(syn_i, pre_offset=n_e)
+        structure = SpikingRNNStructure.from_pathways(
+            n_e,
+            n - n_e,
+            [
+                (pre_e, post_e, float(w_exc_mV)),
+                (pre_i, post_i, -float(w_inh_mV)),
+            ],
+        )
+        return np.asarray(spikes.t / second), np.asarray(spikes.i, dtype=int), n_e, n, structure
 
     def _bin_counts(times, t0, t1, bin_s):
         edges = np.arange(t0, t1 + bin_s * 0.5, bin_s)
@@ -304,6 +316,7 @@ def _(
     return (
         BIN_MS,
         DELAY_MS,
+        EL_MV,
         N_EXT,
         OSC_RATIO,
         PRESETS,
@@ -315,6 +328,9 @@ def _(
         SUPPRESS_FRACTION,
         SYNC_MIN,
         TAU_M_MS,
+        TREF_MS,
+        VRESET_MV,
+        VTH_MV,
         W_EXT_MV,
         classify_regime,
         simulate_ei_network,
@@ -324,61 +340,139 @@ def _(
 
 
 @app.cell(hide_code=True)
-def _(DELAY_MS, N_EXT, TAU_M_MS, W_EXT_MV, mo):
+def _(DELAY_MS, EL_MV, N_EXT, TAU_M_MS, TREF_MS, VRESET_MV, VTH_MV, W_EXT_MV, mo):
     mo.md(rf"""
     # Recurrent excitation, inhibition, and network regimes
 
-    Project 10. A modest random recurrent network of current-based leaky
-    integrate-and-fire neurons, half the work of seeing a regime in a raster and
-    half in the population signals (rate, synchrony, spectrum).
+    Project 10 asks how the two recurrent weights of a spiking population
+    change its collective regime, and which of those changes are visible in a
+    raster rather than only in a population signal.
 
-    ## Model
+    ## Network
 
-    $N_E = 0.8 N$ excitatory cells and $N_I = 0.2 N$ inhibitory cells.
-    Membrane and synapses:
+    There are $N$ leaky integrate-and-fire cells. $N_E = 0.8 N$ of them are
+    excitatory and $N_I = 0.2 N$ are inhibitory. Every ordered pair of distinct
+    cells is connected independently with probability $p$. A larger $p$ means more synapses.
+    A cell does not synapse onto itself. A spike affects its targets after an
+    axonal delay of {DELAY_MS:g} ms.
+
+    The membrane potential $v$ of every cell, in mV, obeys
 
     $$
-    \tau_m \dot v = E_L - v + I_{{\mathrm{{syn}}}} + \sigma \sqrt{{\tau_m}}\,\xi
+    \tau_m \dot v = E_L - v + I_{{\mathrm{{syn}}}} + \sigma \sqrt{{\tau_m}}\,\xi.
     $$
 
+    $\tau_m = {TAU_M_MS:g}$ ms is the membrane time constant. $E_L = {EL_MV:g}$ mV
+    is the leak reversal. $I_{{\mathrm{{syn}}}}$ is synaptic current already
+    multiplied by the membrane resistance, so it is in mV and adds directly to
+    $v$. $\sigma$ is the noise amplitude in mV. $\xi$ is unit Gaussian white
+    noise, with units of $1/\sqrt{{\mathrm{{time}}}}$. Placing
+    $\sigma\sqrt{{\tau_m}}\,\xi$ on the right-hand side makes $\sigma$ a
+    voltage: the simulator integrates
+    $\sigma\,\xi/\sqrt{{\tau_m}}$ in $\dot v$.
+
+    When $v$ reaches $V_{{\mathrm{{th}}}} = {VTH_MV:g}$ mV, the cell emits a
+    spike, $v$ is reset to $V_{{\mathrm{{reset}}}} = {VRESET_MV:g}$ mV, and the
+    cell ignores input for a refractory period of {TREF_MS:g} ms.
+
+    Between spikes the synaptic current decays as
+
     $$
-    \tau_{{\mathrm{{syn}}}} \dot I_{{\mathrm{{syn}}}} = -I_{{\mathrm{{syn}}}}
+    \tau_{{\mathrm{{syn}}}} \dot I_{{\mathrm{{syn}}}} = -I_{{\mathrm{{syn}}}},
     $$
 
-    A spike resets $v$ to $V_{{\mathrm{{reset}}}}$ and starts a {2:g} ms refractory period.
-    After a fixed axonal delay of {DELAY_MS:g} ms, an excitatory spike adds $+w_{{\mathrm{{exc}}}}$
-    to $I_{{\mathrm{{syn}}}}$ and an inhibitory spike adds $-w_{{\mathrm{{inh}}}}$.
-    Each cell also receives {N_EXT:g} independent Poisson inputs at rate $\nu_{{\mathrm{{ext}}}}$
-    with weight {W_EXT_MV:g} mV, so the sparsity slider changes recurrence without
-    rescaling the external current.
+    where $\tau_{{\mathrm{{syn}}}}$ is the synaptic time constant in ms (a
+    slider). An excitatory spike adds $+w_{{\mathrm{{exc}}}}$ mV to
+    $I_{{\mathrm{{syn}}}}$ in each postsynaptic cell. An inhibitory spike adds
+    $-w_{{\mathrm{{inh}}}}$ mV. These are the weights of one synapse, not a
+    mean-field gain divided by $N$. At fixed $w_{{\mathrm{{exc}}}}$, a larger
+    $N$ or a larger $p$ means more synapses and a stronger total recurrent current.
 
-    Fixed: $\tau_m = {TAU_M_MS:g}$ ms, $E_L = -70$ mV, $V_{{\mathrm{{th}}}} = -50$ mV,
-    $V_{{\mathrm{{reset}}}} = -65$ mV. $\xi$ is unit white noise.
+    Each cell also receives $N_{{\mathrm{{ext}}}} = {N_EXT:g}$ independent
+    Poisson spike trains. Each train has rate $\nu_{{\mathrm{{ext}}}}$ in Hz,
+    and each of its spikes adds $w_{{\mathrm{{ext}}}} = {W_EXT_MV:g}$ mV to
+    $I_{{\mathrm{{syn}}}}$. $N_{{\mathrm{{ext}}}}$ and $w_{{\mathrm{{ext}}}}$ are
+    fixed, so the connection-probability slider changes recurrence without rescaling the
+    external drive.
+
+    ## Wiring
+
+    The figure under **Run network** is the synapses of that run, drawn four
+    ways. It is not a spike raster.
+
+    The population diagram collapses synapses that share a source population
+    and a target population. $E \rightarrow E$ means an excitatory cell
+    synapsing onto another excitatory cell, and likewise for $E \rightarrow I$,
+    $I \rightarrow E$, and $I \rightarrow I$. The label on an arrow is the
+    jump that pathway adds to $I_{{\mathrm{{syn}}}}$, in mV, and the fraction
+    of ordered pairs in that block that are connected. The Poisson node is the
+    external drive: $N_{{\mathrm{{ext}}}}$ trains at rate $\nu_{{\mathrm{{ext}}}}$,
+    each adding $w_{{\mathrm{{ext}}}}$ mV, onto every cell.
+
+    The matrix $W$ is that wiring for every cell. $W_{{ij}}$ is the jump in
+    $I_{{\mathrm{{syn}}}}$ of postsynaptic cell $i$, in mV, when presynaptic
+    cell $j$ spikes. Index $0$ through $N_E - 1$ are excitatory cells; the rest
+    are inhibitory. A blank entry is the absence of a synapse. Blue is a
+    positive jump and red is a negative jump. The black lines mark the boundary
+    between the two populations.
+
+    The sample graph draws the same synapses among a random subset of cells, so
+    a dense network can be inspected without plotting every cell. Color is the
+    sign of the jump. In-degree is the number of synapses onto one cell. The
+    blue histogram counts inputs from excitatory cells and the red histogram
+    counts inputs from inhibitory cells.
     """)
     return
 
 
 @app.cell(hide_code=True)
-def _(OSC_RATIO, QUIET_HZ, RUNAWAY_HZ, SUPPRESS_FRACTION, SYNC_MIN, mo):
+def _(BIN_MS, OSC_RATIO, QUIET_HZ, RUNAWAY_HZ, SUPPRESS_FRACTION, SYNC_MIN, mo):
     mo.md(rf"""
     ## One network
 
-    Load a preset to set the six sliders, then change any of them.
-    **Run network** simulates this connectivity and the same drive with
-    $w_{{\mathrm{{exc}}}} = w_{{\mathrm{{inh}}}} = 0$.
+    A preset only sets $w_{{\mathrm{{exc}}}}$, $w_{{\mathrm{{inh}}}}$,
+    $\nu_{{\mathrm{{ext}}}}$, $p$, $\tau_{{\mathrm{{syn}}}}$, and $\sigma$.
+    **Run network** simulates that network and a second copy with
+    $w_{{\mathrm{{exc}}}} = w_{{\mathrm{{inh}}}} = 0$. The second copy is the
+    uncoupled rate: the same external Poisson drive and the same noise, with
+    no recurrent synapses contributing. Rates below are computed after an
+    opening transient, so the label is not dominated by the onset.
 
-    The label uses these fixed cuts, in order:
+    The population rate is the number of spikes per second divided by $N$.
+    $K$ is the spike count of the whole population in successive bins of
+    {BIN_MS:g} ms. Synchrony is
 
-    - quiescent: rate $< {QUIET_HZ:g}$ Hz
-    - runaway: rate $> {RUNAWAY_HZ:g}$ Hz
-    - inhibition-dominated suppression: rate $< {SUPPRESS_FRACTION:g}$ times the uncoupled rate
-    - oscillatory: spectral peak / median $\geq {OSC_RATIO:g}$ between 15 and 90 Hz
-    - synchronized: synchrony $S \geq {SYNC_MIN:g}$ without that peak
-    - otherwise asynchronous
+    $$
+    S = \mathrm{{std}}(K) / \sqrt{{\mathrm{{mean}}(K)}}.
+    $$
 
-    $S = \mathrm{{std}}(K) / \sqrt{{\mathrm{{mean}}(K)}}$ for population spike counts $K$ in 5 ms bins.
-    Irregular independent spiking sits near $S \approx 1$. Presets are rough starting
-    points from short runs at $N = 400$; a different $N$ or seed can cross a cut.
+    If cells spike independently and irregularly, $K$ is approximately Poisson,
+    so its standard deviation equals the square root of its mean and
+    $S \approx 1$. Shared volleys make $K$ vary more than a Poisson count, and
+    $S$ rises above 1. A very regular population rate can push $S$ below 1.
+    The population-rate coefficient of variation is $\mathrm{{std}}(K)/\mathrm{{mean}}(K)$,
+    which shrinks when each bin contains many spikes even if $S$ stays near 1.
+    The ISI coefficient of variation is $\mathrm{{std}}(\mathrm{{ISI}})/\mathrm{{mean}}(\mathrm{{ISI}})$
+    for each cell with enough spikes, then averaged across cells. Values near 1
+    are irregular; values near 0 are clock-like.
+
+    The spectrum is the power spectrum of the binned population count. The
+    peak-to-median ratio is the tallest power between 15 and 90 Hz divided by
+    the median power in that band. A large ratio means one frequency dominates
+    the population rate.
+
+    The label applies these round cuts in order. They are teaching boundaries,
+    not a claim that cortex falls into six sharp classes. Presets were chosen
+    at $N = 400$; another $N$ or seed can cross a cut.
+
+    - Quiescent: population rate $< {QUIET_HZ:g}$ Hz.
+    - Runaway: population rate $> {RUNAWAY_HZ:g}$ Hz.
+    - Inhibition-dominated suppression: the uncoupled rate is at least 5 Hz,
+      and the recurrent rate is $< {SUPPRESS_FRACTION:g}$ times that uncoupled rate.
+    - Oscillatory: peak-to-median ratio $\geq {OSC_RATIO:g}$, with the peak
+      between 15 and 90 Hz.
+    - Synchronized: $S \geq {SYNC_MIN:g}$ without that spectral peak.
+    - Otherwise asynchronous.
     """)
     return
 
@@ -396,7 +490,7 @@ def _(PRESETS, mo, preset):
     w_exc = mo.ui.slider(0.0, 10.0, value=chosen["w_exc"], step=0.1, label="w_exc (mV)")
     w_inh = mo.ui.slider(0.0, 40.0, value=chosen["w_inh"], step=0.5, label="w_inh (mV)")
     nu_ext = mo.ui.slider(0.0, 80.0, value=chosen["nu_ext"], step=1.0, label="ν_ext (Hz)")
-    p_connect = mo.ui.slider(0.02, 0.40, value=chosen["p_connect"], step=0.01, label="Sparsity p")
+    p_connect = mo.ui.slider(0.02, 0.40, value=chosen["p_connect"], step=0.01, label="Connection probability p")
     tau_syn = mo.ui.slider(2.0, 20.0, value=chosen["tau_syn"], step=0.5, label="τ_syn (ms)")
     sigma = mo.ui.slider(0.0, 8.0, value=chosen["sigma"], step=0.1, label="Noise σ (mV)")
     mo.vstack(
@@ -448,16 +542,34 @@ def _(
         sigma_mV=float(sigma.value),
         seed_value=int(sim_seed.value),
     )
-    spike_t, spike_i, n_e, n = simulate_ei_network(
+    spike_t, spike_i, n_e, n, structure = simulate_ei_network(
         w_exc_mV=float(w_exc.value),
         w_inh_mV=float(w_inh.value),
         **common,
     )
     summary = summarize_spikes(spike_t, spike_i, n_e, n, duration / 1000.0, transient / 1000.0)
-    bare_t, bare_i, bare_ne, bare_n = simulate_ei_network(w_exc_mV=0.0, w_inh_mV=0.0, **common)
+    bare_t, bare_i, bare_ne, bare_n, _bare_structure = simulate_ei_network(
+        w_exc_mV=0.0, w_inh_mV=0.0, **common
+    )
     uncoupled = summarize_spikes(bare_t, bare_i, bare_ne, bare_n, duration / 1000.0, transient / 1000.0)
     label = classify_regime(summary, uncoupled["rate"])
-    return label, summary, transient, uncoupled
+    return label, structure, summary, transient, uncoupled
+
+
+@app.cell
+def _(N_EXT, W_EXT_MV, mo, nu_ext, sim_seed, structure):
+    fig_structure = structure.plot_all(
+        external=[
+            {
+                "name": "Poisson",
+                "targets": "both",
+                "label": f"{N_EXT:g} × {float(nu_ext.value):.0f} Hz × {W_EXT_MV:g} mV",
+            }
+        ],
+        seed=int(sim_seed.value),
+    )
+    fig_structure
+    return
 
 
 @app.cell
@@ -543,12 +655,14 @@ def _(go, label, mo, np, summary, transient, uncoupled):
         "inhibition-dominated suppression": "Spikes are still there, so the raster does not look shut off. The comparison is the uncoupled rate at the same external drive.",
     }
     note = mo.md(
-        f"**{label}.** Mean rate {summary['rate']:.1f} Hz "
-        f"(uncoupled {uncoupled['rate']:.1f} Hz). "
-        f"Synchrony $S$ = {summary['sync']:.2f}, population-rate CV = {summary['rate_cv']:.2f}, "
-        f"mean ISI CV = {_isi_txt}. "
-        f"Spectral peak {_peak_txt}, peak/median = {summary['peak_ratio']:.1f}. "
-        f"{_hints[label]}"
+        f"**{label}.** Population rate {summary['rate']:.1f} Hz after the transient, "
+        f"versus an uncoupled rate of {uncoupled['rate']:.1f} Hz at the same "
+        f"$\\nu_{{\\mathrm{{ext}}}}$ and $\\sigma$ with recurrent weights set to zero. "
+        f"$S = {summary['sync']:.2f}$ "
+        f"($S \\approx 1$ would be irregular independent spikes; larger $S$ is shared volleys). "
+        f"Population-rate CV = {summary['rate_cv']:.2f}. Mean ISI CV = {_isi_txt}. "
+        f"Spectral peak {_peak_txt}, peak/median = {summary['peak_ratio']:.1f} "
+        f"in the 15–90 Hz band. {_hints[label]}"
     )
     mo.vstack([fig_raster, note, fig_rate, fig_dist, fig_dyn])
     return
@@ -559,11 +673,15 @@ def _(mo):
     mo.md(r"""
     ## Coupling phase diagram
 
-    Sweep a $6 \times 6$ grid of $w_{\mathrm{exc}}$ and $w_{\mathrm{inh}}$ at the
-    drive, sparsity, $\tau_{\mathrm{syn}}$, noise, and seed currently set above.
-    Each point uses $N = 200$ and 250 ms, then the same cuts as the single-network
-    label. One extra run with both weights at zero supplies the uncoupled rate.
-    This is a coarse sketch: short traces make the spectral cut noisy.
+    This sweep asks where the regime sits in the plane of the two recurrent
+    weights. $w_{\mathrm{exc}}$ and $w_{\mathrm{inh}}$ vary on a $6 \times 6$
+    grid. Everything else stays at the sliders above: $\nu_{\mathrm{ext}}$,
+    $p$, $\tau_{\mathrm{syn}}$, $\sigma$, and the seed. Each point uses
+    $N = 200$ and 250 ms rather than the single-network size, because the grid
+    is 36 simulations. The uncoupled rate is one extra run with
+    $w_{\mathrm{exc}} = w_{\mathrm{inh}} = 0$ and that same external drive.
+    Labels use the cuts defined above. Short traces make the spectral ratio
+    noisy, so treat the diagram as a sketch of the weight plane, not a sharp map.
     """)
     return
 
@@ -609,7 +727,7 @@ def _(
         sigma_mV=float(sigma.value),
         seed_value=int(sim_seed.value),
     )
-    _bare_t, _bare_i, _bare_ne, _bare_n = simulate_ei_network(w_exc_mV=0.0, w_inh_mV=0.0, **_common)
+    _bare_t, _bare_i, _bare_ne, _bare_n, _ = simulate_ei_network(w_exc_mV=0.0, w_inh_mV=0.0, **_common)
     _uncoupled_rate = summarize_spikes(
         _bare_t, _bare_i, _bare_ne, _bare_n, _duration_ms / 1000.0, _transient_s
     )["rate"]
@@ -617,7 +735,7 @@ def _(
     _labels = np.empty((_w_inh_axis.size, _w_exc_axis.size), dtype=object)
     _rates = np.zeros_like(_labels, dtype=float)
     for _i, _j, _we, _wi in mo.status.progress_bar(_jobs, title="Coupling grid"):
-        _t, _idx, _ne, _n = simulate_ei_network(w_exc_mV=float(_we), w_inh_mV=float(_wi), **_common)
+        _t, _idx, _ne, _n, _ = simulate_ei_network(w_exc_mV=float(_we), w_inh_mV=float(_wi), **_common)
         _point = summarize_spikes(_t, _idx, _ne, _n, _duration_ms / 1000.0, _transient_s)
         _labels[_i, _j] = classify_regime(_point, _uncoupled_rate)
         _rates[_i, _j] = _point["rate"]
@@ -668,9 +786,12 @@ def _(
     fig_phase.update_yaxes(title_text="w_inh (mV)")
     fig_phase.update_layout(height=480, margin=dict(t=60, b=40))
     _phase_note = mo.md(
-        f"Uncoupled rate at this drive: **{_uncoupled_rate:.1f} Hz** "
-        f"($N = {_n_phase}$, {_duration_ms:.0f} ms). "
-        "Labels are the same ordered cuts as above."
+        f"Uncoupled rate at this $\\nu_{{\\mathrm{{ext}}}}$ and $\\sigma$: "
+        f"**{_uncoupled_rate:.1f} Hz** "
+        f"($N = {_n_phase}$, {_duration_ms:.0f} ms, "
+        f"$w_{{\\mathrm{{exc}}}} = w_{{\\mathrm{{inh}}}} = 0$). "
+        "The left grid is the ordered label; the right grid is the population rate "
+        "those labels were cut from."
     )
     mo.vstack([fig_phase, _phase_note])
     return
@@ -681,13 +802,14 @@ def _(mo):
     mo.md(r"""
     ### Takeaways
 
-    - Recurrent excitation and inhibition do not just scale the firing rate.
-      The same external drive can be quiet, asynchronous, synchronized, rhythmic,
-      suppressed, or running away, depending on the two weights.
-    - A raster shows who spiked. The population rate, $S$, and the spectrum say
-      whether those spikes are shared, rhythmic, or only locally irregular.
-    - The cuts are deliberate round numbers so the diagram stays readable.
-      They are not a claim that real cortex falls into six sharp boxes.
+    - $w_{\mathrm{exc}}$ and $w_{\mathrm{inh}}$ do not merely rescale the rate.
+      The same $\nu_{\mathrm{ext}}$ can be quiet, asynchronous, synchronized,
+      rhythmic, suppressed relative to the uncoupled network, or running away.
+    - A raster shows which cells spiked. The population rate, $S$, and the
+      peak-to-median ratio say whether those spikes are shared, rhythmic, or
+      only locally irregular.
+    - The cuts are round numbers so the diagram stays readable. They are not
+      a partition of real cortical dynamics.
     """)
     return
 

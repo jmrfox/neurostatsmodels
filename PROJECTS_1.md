@@ -46,7 +46,7 @@ Useful controls may include:
 - recurrent gain
 - external input strength
 - simulation duration
-- sparsity
+- connection probability
 - reservoir spectral scale or analogous recurrence parameters
 - learning rates
 - perturbation magnitude
@@ -142,7 +142,7 @@ Systematically vary:
 - recurrent excitation
 - recurrent inhibition
 - external drive
-- network sparsity
+- connection probability
 - synaptic time constants
 - noise
 
