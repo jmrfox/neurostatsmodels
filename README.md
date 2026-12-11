@@ -35,6 +35,12 @@ Edit S3 (Poisson GLMs, coupling):
 uv run marimo edit marimo/s03_poisson_glm/poisson_glm.py
 ```
 
+Edit S4 (regularization and MAP estimates):
+
+```bash
+uv run marimo edit marimo/s04_regularization/regularization.py
+```
+
 Edit Project 1 (ITD / Fisher information):
 
 ```bash

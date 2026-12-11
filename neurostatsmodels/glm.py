@@ -96,27 +96,39 @@ def poisson_loglik(w, X, y, dt):
     ``sum_t [ y_t * log(lambda_t dt) - lambda_t dt ]`` with ``lambda = exp(X w)``.
     This is the binned version of S1's point-process likelihood.
     """
-    eta = X @ w
+    eta = np.minimum(X @ w, 50.0)  # guard against overflow during line searches
     return float(y @ (eta + np.log(dt)) - np.sum(np.exp(eta)) * dt)
 
 
-def fit_poisson_glm(X, y, dt, l2=0.0, max_iter=50, tol=1e-8):
-    """Maximum-likelihood (or ridge-penalized) Poisson GLM by Newton's method.
+def fit_poisson_glm(X, y, dt, l2=0.0, penalty=None, w0=None, max_iter=50, tol=1e-8):
+    """Maximum-likelihood or MAP Poisson GLM by Newton's method.
 
     The log-likelihood is concave in ``w`` (its Hessian
     ``-X^T diag(lambda dt) X`` is negative semi-definite), so Newton's method
     with a backtracking line search reaches the single global maximum.
-    ``l2`` adds ``-0.5 * l2 * ||w[1:]||^2`` (the intercept is not penalized);
-    see S4.
 
-    Returns a dict with ``w``, ``cov`` (inverse negative Hessian: the
-    approximate covariance of the estimate), ``loglik`` and ``n_iter``.
+    A Gaussian prior ``w ~ N(0, P^{-1})`` adds ``-0.5 * w^T P w`` to the
+    objective, giving the MAP (maximum a posteriori) estimate, which stays
+    concave. Pass the precision matrix ``P`` as ``penalty`` (see
+    :func:`ridge_penalty`, :func:`smoothness_penalty`), or a scalar ``l2`` for
+    ridge. Column 0 (the intercept) should be left unpenalized. ``w0`` warm-starts
+    the optimizer.
+
+    Returns a dict with ``w``, ``cov`` (inverse negative Hessian of the
+    objective: the approximate posterior covariance), ``hessian``, ``loglik``
+    (likelihood only, without the penalty) and ``n_iter``.
     """
     n_par = X.shape[1]
-    P = l2 * np.eye(n_par)
-    P[0, 0] = 0.0
-    w = np.zeros(n_par)
-    w[0] = np.log(max(y.mean(), 1e-12) / dt)
+    if penalty is None:
+        P = l2 * np.eye(n_par)
+        P[0, 0] = 0.0
+    else:
+        P = np.asarray(penalty, dtype=float)
+    if w0 is None:
+        w = np.zeros(n_par)
+        w[0] = np.log(max(y.mean(), 1e-12) / dt)
+    else:
+        w = np.array(w0, dtype=float)
 
     def objective(w):
         return poisson_loglik(w, X, y, dt) - 0.5 * w @ P @ w
@@ -140,7 +152,149 @@ def fit_poisson_glm(X, y, dt, l2=0.0, max_iter=50, tol=1e-8):
             break
     lam_dt = np.exp(X @ w) * dt
     H = (X.T * lam_dt) @ X + P
-    return {"w": w, "cov": np.linalg.inv(H), "loglik": poisson_loglik(w, X, y, dt), "n_iter": it + 1}
+    return {"w": w, "cov": np.linalg.inv(H), "hessian": H, "loglik": poisson_loglik(w, X, y, dt), "n_iter": it + 1}
+
+
+# ---------------------------------------------------------------------------
+# Priors (regularization)
+# ---------------------------------------------------------------------------
+
+
+def ridge_penalty(n_par, strength):
+    """Prior precision for ridge regression: ``strength * I``, intercept free.
+
+    Equivalent to a Gaussian prior with variance ``1 / strength`` on every
+    filter weight: it shrinks all weights toward zero by the same amount.
+    """
+    P = strength * np.eye(n_par)
+    P[0, 0] = 0.0
+    return P
+
+
+def smoothness_penalty(shape, strength, ridge=1e-6):
+    """Prior precision that penalizes differences between neighbouring weights.
+
+    The filter is a grid of shape ``shape`` (e.g. ``(n_pixels, n_lags)``),
+    flattened in C order after the intercept. The penalty is
+    ``strength * sum (w[a] - w[b])^2`` over grid neighbours ``a, b`` along every
+    axis, i.e. ``strength * w^T L w`` with ``L`` the graph Laplacian of the grid.
+    It favours smooth filters without shrinking their overall level, so a tiny
+    ``ridge`` term is added to keep the prior proper.
+
+    Returns a ``(1 + prod(shape))`` square matrix with the intercept unpenalized.
+    """
+    n = int(np.prod(shape))
+    idx = np.arange(n).reshape(shape)
+    L = np.zeros((n, n))
+    for axis in range(len(shape)):
+        a = np.take(idx, np.arange(shape[axis] - 1), axis=axis).ravel()
+        b = np.take(idx, np.arange(1, shape[axis]), axis=axis).ravel()
+        L[a, a] += 1
+        L[b, b] += 1
+        L[a, b] -= 1
+        L[b, a] -= 1
+    P = np.zeros((n + 1, n + 1))
+    P[1:, 1:] = strength * (L + ridge * np.eye(n))
+    return P
+
+
+def log_evidence_laplace(fit, penalty):
+    """Approximate log marginal likelihood ("evidence") of a Gaussian prior.
+
+    Laplace approximation around the MAP estimate ``w``::
+
+        log p(y | prior) ~ loglik(w) - 0.5 w^T P w
+                           + 0.5 log det(P_f) - 0.5 log det(H_f)
+
+    where ``H`` is the Hessian of the negative log posterior and ``_f`` keeps
+    only the penalized (filter) block, since the intercept has a flat prior.
+    Comparing this number across prior strengths and choosing the largest is
+    *empirical Bayes* (evidence optimization). Constants shared by all
+    strengths are dropped.
+    """
+    w, H = fit["w"], fit["hessian"]
+    P = np.asarray(penalty)
+    keep = np.flatnonzero(np.diag(P) > 0)
+    _, logdet_P = np.linalg.slogdet(P[np.ix_(keep, keep)])
+    # Marginalize the unpenalized intercept: Schur complement of H on the penalized block.
+    free = np.setdiff1d(np.arange(P.shape[0]), keep)
+    Hk = H[np.ix_(keep, keep)]
+    if free.size:
+        Hk = Hk - H[np.ix_(keep, free)] @ np.linalg.solve(H[np.ix_(free, free)], H[np.ix_(free, keep)])
+    _, logdet_H = np.linalg.slogdet(Hk)
+    return float(fit["loglik"] - 0.5 * w @ P @ w + 0.5 * logdet_P - 0.5 * logdet_H)
+
+
+def fit_poisson_glm_l1(X, y, dt, strength, w0=None, max_iter=500, tol=1e-7):
+    """Poisson GLM with an L1 (sparsity) penalty, by proximal gradient (FISTA).
+
+    Maximizes ``loglik(w) - strength * sum |w[1:]|``. This is the MAP estimate
+    under a Laplace prior, which pushes many weights to exactly zero. The
+    objective is still concave but not smooth, so Newton's method does not
+    apply; FISTA takes gradient steps on the likelihood and then
+    soft-thresholds the weights. The intercept is not penalized.
+
+    Returns a dict with ``w``, ``loglik`` and ``n_iter``.
+    """
+    n_par = X.shape[1]
+    if w0 is None:
+        w = np.zeros(n_par)
+        w[0] = np.log(max(y.mean(), 1e-12) / dt)
+    else:
+        w = np.array(w0, dtype=float)
+
+    def neg_ll(v):
+        return -poisson_loglik(v, X, y, dt)
+
+    def grad(v):
+        return -(X.T @ (y - np.exp(X @ v) * dt))
+
+    def prox(v, step):
+        out = v.copy()
+        out[1:] = np.sign(v[1:]) * np.maximum(np.abs(v[1:]) - step * strength, 0.0)
+        return out
+
+    def objective(v):
+        return neg_ll(v) + strength * np.sum(np.abs(v[1:]))
+
+    z, t_mom, step = w.copy(), 1.0, 1.0
+    f_old = objective(w)
+    for it in range(max_iter):
+        g = grad(z)
+        fz = neg_ll(z)
+        while True:  # backtracking on the smooth part
+            w_new = prox(z - step * g, step)
+            d = w_new - z
+            if neg_ll(w_new) <= fz + g @ d + (d @ d) / (2 * step) or step < 1e-12:
+                break
+            step *= 0.5
+        t_new = 0.5 * (1 + np.sqrt(1 + 4 * t_mom**2))
+        z = w_new + ((t_mom - 1) / t_new) * (w_new - w)
+        w, t_mom = w_new, t_new
+        f_new = objective(w)
+        if f_new > f_old:  # restart momentum if the objective went up
+            z, t_mom = w.copy(), 1.0
+        if abs(f_old - f_new) < tol * (1 + abs(f_new)):
+            break
+        f_old = f_new
+    return {"w": w, "loglik": poisson_loglik(w, X, y, dt), "n_iter": it + 1}
+
+
+def spatiotemporal_design(stimulus, n_lags):
+    """Design matrix ``[1, stimulus history]`` for a multi-pixel stimulus.
+
+    ``stimulus`` has shape ``(n_bins, n_pixels)``. Each row holds the last
+    ``n_lags`` frames of every pixel, flattened in the order
+    ``(pixel, lag)``, so a fitted weight vector reshapes to
+    ``(n_pixels, n_lags)``. Bins before ``n_lags - 1`` see zero-padded frames.
+    """
+    n_bins, n_pix = stimulus.shape
+    padded = np.vstack([np.zeros((n_lags - 1, n_pix)), stimulus])
+    from numpy.lib.stride_tricks import sliding_window_view
+
+    win = sliding_window_view(padded, n_lags, axis=0)  # (n_bins, n_pix, n_lags), oldest first
+    hist = win[:, :, ::-1].reshape(n_bins, n_pix * n_lags)  # lag 0 first
+    return np.hstack([np.ones((n_bins, 1)), hist])
 
 
 def bits_per_spike(loglik_model, loglik_null, n_spikes):

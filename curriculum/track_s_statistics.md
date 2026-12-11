@@ -22,7 +22,7 @@ fit against ground truth *before* touching real data.
 | S1 | Spike trains as point processes | — | built (synthetic; real-data step pending) | `marimo/s01_point_processes/` |
 | S2 | Spike-triggered average and covariance | S1 | built (synthetic; real-data step deferred) | `marimo/s02_sta_stc/` |
 | S3 | Poisson GLMs | S1, S2 | built (synthetic; real-data step deferred) | `marimo/s03_poisson_glm/` |
-| S4 | Regularization and MAP estimates | S3 | planned | |
+| S4 | Regularization and MAP estimates | S3 | built (synthetic; real-data step deferred) | `marimo/s04_regularization/` |
 | S5 | Decoding with the Laplace approximation | S3, P1 | planned | |
 | S6 | Mixture models, EM and spike sorting | — | planned | |
 | S7 | MCMC for neural data | S5 | planned | |

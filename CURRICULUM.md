@@ -43,7 +43,7 @@ Within a phase, tutorials can be done in any order.
 | Phase | Tutorials |
 |-------|-----------|
 | 1. Spikes as point processes | S1 ✅, P1 ✅, S2 ✅, P2 (port to marimo) |
-| 2. Encoding models | S3 ✅, S4, P1.5 |
+| 2. Encoding models | S3 ✅, S4 ✅, P1.5 |
 | 3. Decoding and uncertainty | S5, P8, S7, P9 |
 | 4. Hidden variables | S6, P3 ✅, S8, S9, S14, P4, S13 |
 | 5. From raw signals to spikes | S10, S11, S16, S15 |
