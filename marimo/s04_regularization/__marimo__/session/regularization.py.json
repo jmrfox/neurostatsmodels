@@ -1,0 +1,147 @@
+{
+  "version": "1",
+  "metadata": {
+    "marimo_version": "0.23.15",
+    "script_metadata_hash": null
+  },
+  "cells": [
+    {
+      "id": "Hbol",
+      "code_hash": "dfc9402c4a543c79773d1cdc66524cb3",
+      "outputs": [],
+      "console": []
+    },
+    {
+      "id": "MJUe",
+      "code_hash": "9a70c33fde1f9cbd52ab7c55609a3d49",
+      "outputs": [
+        {
+          "type": "data",
+          "data": {
+            "text/markdown": "<span class=\"markdown prose dark:prose-invert contents\"><h1 id=\"s4-regularization-and-map-estimates\">S4: Regularization and MAP estimates</h1>\n<span class=\"paragraph\"><em>Track S, tutorial 4. Builds on S3 (Poisson GLMs). See <code>CURRICULUM.md</code>.</em></span>\n<h2 id=\"1-question\">1. Question</h2>\n<span class=\"paragraph\">In S3 the stimulus filter had 8 weights, because a few smooth basis functions\ndid the heavy lifting, and the price was a floor on accuracy. Real receptive\nfields often span space <em>and</em> time, and we may not know their shape well\nenough to pick a basis. Fitting one weight per pixel per time lag means hundreds\nof parameters, often from a few minutes of recording.</span>\n<ol>\n<li>Why does maximum likelihood <strong>overfit</strong> when there are many parameters and little data?</li>\n<li>How do <strong>priors</strong> (ridge, smoothness, sparsity) fix this, and which suits which receptive field?</li>\n<li>How do we choose <strong>how strong</strong> a prior should be, without knowing the truth?</li>\n</ol></span>"
+          }
+        }
+      ],
+      "console": []
+    },
+    {
+      "id": "vblA",
+      "code_hash": "5793e1b1d212a9ddec25cff04b99bf41",
+      "outputs": [
+        {
+          "type": "data",
+          "data": {
+            "text/markdown": "<span class=\"markdown prose dark:prose-invert contents\"><h2 id=\"2-generative-model\">2. Generative model</h2>\n<span class=\"paragraph\">The stimulus is a row of <marimo-tex class=\"arithmatex\">||(P = 16||)</marimo-tex> pixels, each flickering independently\n(Gaussian white noise, variance 1) and updated every <marimo-tex class=\"arithmatex\">||(\\Delta = 10||)</marimo-tex> ms. Think of a\nbar of flickering light across a neuron's visual field. The neuron is the S3 GLM\nwithout spike history:</span>\n<marimo-tex class=\"arithmatex\">||[\n\\log \\lambda_t = b + \\sum_{p=1}^{P} \\sum_{j=0}^{D-1} K[p, j]\\; s_p[t - j],\n\\qquad n_t \\sim \\text{Poisson}(\\lambda_t \\Delta).\n||]</marimo-tex><ul>\n<li><marimo-tex class=\"arithmatex\">||(s_p[t]||)</marimo-tex> is the stimulus at pixel <marimo-tex class=\"arithmatex\">||(p||)</marimo-tex> in bin <marimo-tex class=\"arithmatex\">||(t||)</marimo-tex> (unitless).</li>\n<li><marimo-tex class=\"arithmatex\">||(K[p, j]||)</marimo-tex> is the <strong>spatiotemporal receptive field</strong>: the weight on pixel <marimo-tex class=\"arithmatex\">||(p||)</marimo-tex>, <marimo-tex class=\"arithmatex\">||(j||)</marimo-tex> bins in the past. There are <marimo-tex class=\"arithmatex\">||(D = 15||)</marimo-tex> lags (150 ms), so <marimo-tex class=\"arithmatex\">||(K||)</marimo-tex> has <marimo-tex class=\"arithmatex\">||(16 \\times 15 = 240||)</marimo-tex> entries.</li>\n<li><marimo-tex class=\"arithmatex\">||(b||)</marimo-tex> is the baseline log-rate. <marimo-tex class=\"arithmatex\">||(e^b = 10||)</marimo-tex> Hz is the rate when the stimulus term is zero.</li>\n<li><marimo-tex class=\"arithmatex\">||(\\lambda_t||)</marimo-tex> (Hz) and <marimo-tex class=\"arithmatex\">||(n_t||)</marimo-tex> are the rate and spike count, as in S3.</li>\n</ul>\n<span class=\"paragraph\">Two kinds of true receptive field are on offer:</span>\n<ul>\n<li><strong>smooth</strong>: a centre\u2013surround profile in space (excited by the middle pixels, weakly suppressed by the flanks) times a biphasic profile in time. Neighbouring weights are similar.</li>\n<li><strong>sparse</strong>: only three nonzero weights, at two pixels. Most weights are exactly zero.</li>\n</ul>\n<span class=\"paragraph\">Both are scaled so the stimulus term has the same strength.</span></span>"
+          }
+        }
+      ],
+      "console": []
+    },
+    {
+      "id": "bkHC",
+      "code_hash": "371b77862f1775b1a49d70de3b6cb3b0",
+      "outputs": [],
+      "console": []
+    },
+    {
+      "id": "lEQa",
+      "code_hash": "61c14aedb8168bd8487bbe922b89f52c",
+      "outputs": [],
+      "console": []
+    },
+    {
+      "id": "PKri",
+      "code_hash": "856e0143ccb78dd55bc3dff12b1bf8f9",
+      "outputs": [],
+      "console": []
+    },
+    {
+      "id": "Xref",
+      "code_hash": "810e0ec90bf3d30e3a28af27bf284b9a",
+      "outputs": [
+        {
+          "type": "data",
+          "data": {
+            "text/markdown": "<span class=\"markdown prose dark:prose-invert contents\"><h2 id=\"3-priors-as-penalties\">3. Priors as penalties</h2>\n<span class=\"paragraph\">Bayes' rule says the posterior over weights is proportional to likelihood times\nprior. Its peak, the <strong>maximum a posteriori (MAP)</strong> estimate, maximizes</span>\n<marimo-tex class=\"arithmatex\">||[\n\\ell(\\mathbf{w}) + \\log p(\\mathbf{w}),\n||]</marimo-tex><span class=\"paragraph\">where <marimo-tex class=\"arithmatex\">||(\\ell||)</marimo-tex> is the S3 log-likelihood and <marimo-tex class=\"arithmatex\">||(\\mathbf{w}||)</marimo-tex> stacks <marimo-tex class=\"arithmatex\">||(b||)</marimo-tex> and all entries of\n<marimo-tex class=\"arithmatex\">||(K||)</marimo-tex>. A prior is therefore a <strong>penalty</strong> added to the likelihood. We compare three,\neach with a strength <marimo-tex class=\"arithmatex\">||(\\alpha &gt; 0||)</marimo-tex>:</span>\n<table>\n<thead>\n<tr>\n<th>prior</th>\n<th>penalty <marimo-tex class=\"arithmatex\">||(-\\log p(\\mathbf{w})||)</marimo-tex></th>\n<th>believes that\u2026</th>\n</tr>\n</thead>\n<tbody>\n<tr>\n<td>ridge (Gaussian)</td>\n<td><marimo-tex class=\"arithmatex\">||(\\tfrac{\\alpha}{2} \\sum_{p,j} K[p,j]^2||)</marimo-tex></td>\n<td>weights are small</td>\n</tr>\n<tr>\n<td>smoothness (Gaussian)</td>\n<td><marimo-tex class=\"arithmatex\">||(\\tfrac{\\alpha}{2} \\sum_{\\text{neighbours}} (K[a] - K[c])^2||)</marimo-tex></td>\n<td>neighbouring pixels and lags have similar weights</td>\n</tr>\n<tr>\n<td>sparsity (Laplace, \"L1\")</td>\n<td><marimo-tex class=\"arithmatex\">||(\\alpha \\sum_{p,j} \\lvert K[p,j] \\rvert||)</marimo-tex></td>\n<td>most weights are exactly zero</td>\n</tr>\n</tbody>\n</table>\n<span class=\"paragraph\">In the smoothness row, the sum runs over every pair of entries <marimo-tex class=\"arithmatex\">||(a, c||)</marimo-tex> that are\nadjacent in space or time. The baseline <marimo-tex class=\"arithmatex\">||(b||)</marimo-tex> is never penalized.</span>\n<span class=\"paragraph\">Ridge and smoothness are Gaussian priors, so the objective stays concave and\nsmooth and S3's Newton method still works. The L1 penalty has a kink at zero,\nso it is fitted by a <em>proximal gradient</em> method (FISTA). It takes gradient steps,\nthen shrinks every weight toward zero and sets small ones exactly to zero.</span>\n<h2 id=\"4-choosing-the-strength-alpha\">4. Choosing the strength <marimo-tex class=\"arithmatex\">||(\\alpha||)</marimo-tex></h2>\n<span class=\"paragraph\">Too weak and the prior does nothing; too strong and it flattens the real\nreceptive field. Two ways to choose without seeing the truth:</span>\n<ul>\n<li><strong>Held-out likelihood (cross-validation).</strong> Fit on the first 80% of the recording, score the log-likelihood on the last 20%, and pick the <marimo-tex class=\"arithmatex\">||(\\alpha||)</marimo-tex> that predicts best.</li>\n<li><strong>Evidence (empirical Bayes).</strong> For a Gaussian prior, compute the <strong>marginal likelihood</strong> <marimo-tex class=\"arithmatex\">||(p(\\mathbf{n} \\mid \\alpha) = \\int p(\\mathbf{n} \\mid \\mathbf{w})\\, p(\\mathbf{w} \\mid \\alpha)\\, d\\mathbf{w}||)</marimo-tex>: how probable the data are under the prior, averaged over all weights it allows. It has no closed form for Poisson data, so we use the <strong>Laplace approximation</strong>, a Gaussian fitted at the MAP estimate. It needs only the training data.</li>\n</ul>\n<span class=\"paragraph\">Below, we sweep <marimo-tex class=\"arithmatex\">||(\\alpha||)</marimo-tex> over a grid for both Gaussian priors. The third panel uses\nthe true receptive field, which only a simulation allows, to show how good each\nchoice really is.</span></span>"
+          }
+        }
+      ],
+      "console": []
+    },
+    {
+      "id": "SFPL",
+      "code_hash": "6493a6d9f57064f55c55feca9d6cf921",
+      "outputs": [],
+      "console": []
+    },
+    {
+      "id": "BYtC",
+      "code_hash": "90a22ea21312923e701ee87e9cb05761",
+      "outputs": [],
+      "console": []
+    },
+    {
+      "id": "RGSE",
+      "code_hash": "c6ed84d3e989f970ee77fb234e33a1ca",
+      "outputs": [
+        {
+          "type": "data",
+          "data": {
+            "text/markdown": "<span class=\"markdown prose dark:prose-invert contents\"><span class=\"paragraph\"><strong>Reading the sweep.</strong> In each panel, follow one colour from left (weak prior)\nto right (strong prior). The true error is U-shaped. On the left the estimate is\nnoisy (<strong>variance</strong>), and on the right the prior flattens the real structure\n(<strong>bias</strong>). The evidence peak usually lands near the bottom of the error curve,\nusing training data only. The held-out likelihood is noisier, because only 20% of\na short recording is held out, but points the same way. Evidence is not available\nfor L1 here, so L1 is chosen by held-out likelihood.</span>\n<h2 id=\"5-maximum-likelihood-versus-map\">5. Maximum likelihood versus MAP</h2>\n<span class=\"paragraph\">Each method below uses its own chosen strength: evidence for ridge and\nsmoothness, held-out likelihood for L1. All panels share one colour scale.\nRed is excitatory (the neuron fires more after a bright value at that pixel and\nlag) and blue is suppressive.</span></span>"
+          }
+        }
+      ],
+      "console": []
+    },
+    {
+      "id": "Kclp",
+      "code_hash": "1cfaec604e93f489446bf4d9757311fd",
+      "outputs": [],
+      "console": []
+    },
+    {
+      "id": "emfo",
+      "code_hash": "32c6308ae921b837d461572fcc2bfbfc",
+      "outputs": [
+        {
+          "type": "data",
+          "data": {
+            "text/markdown": "<span class=\"markdown prose dark:prose-invert contents\"><span class=\"paragraph\"><strong>What to notice with one minute of data:</strong></span>\n<ul>\n<li><strong>Maximum likelihood</strong> shows the receptive field buried in speckle. With 240 weights and a few hundred spikes, it fits the noise.</li>\n<li><strong>Ridge</strong> cuts the speckle by shrinking everything, including the real structure.</li>\n<li><strong>Smoothness</strong> gives the cleanest picture of the smooth receptive field, because its belief (neighbours are similar) is true.</li>\n<li><strong>L1</strong> wins clearly on the <strong>sparse</strong> receptive field (switch above), recovering the three weights and setting almost everything else to exactly zero. On the smooth receptive field it does worse than smoothness, because a smooth field is not sparse.</li>\n<li>The smoothness prior on the sparse field is a <strong>mismatched prior</strong>. It smears the isolated weights and does no better than ridge.</li>\n</ul>\n<span class=\"paragraph\">Lengthen the recording to 10 minutes. The gaps between maximum likelihood,\nridge and smoothness shrink, because with enough data the likelihood\noutweighs a Gaussian prior. <strong>Those priors matter most when data are scarce.</strong>\nL1 on the sparse field stays well ahead even at 10 minutes. Knowing that most\nweights are zero removes most of the parameters, and that advantage does not\nwear off over this range.</span>\n<h2 id=\"6-ground-truth-check-error-versus-recording-length\">6. Ground-truth check: error versus recording length</h2>\n<span class=\"paragraph\">This repeats the comparison at several recording lengths, for the receptive\nfield chosen above, choosing each prior's strength as in Section 5. It refits\nabout 150 models, so it runs on request.</span></span>"
+          }
+        }
+      ],
+      "console": []
+    },
+    {
+      "id": "Hstk",
+      "code_hash": "48eb372903e08fd3a34f808c2c00df3c",
+      "outputs": [],
+      "console": []
+    },
+    {
+      "id": "nWHF",
+      "code_hash": "9799debc5e02a007e149d40a487a11d2",
+      "outputs": [],
+      "console": []
+    },
+    {
+      "id": "iLit",
+      "code_hash": "797356c7eea4f06c15fa3a79a43ab0e6",
+      "outputs": [],
+      "console": []
+    },
+    {
+      "id": "ZHCJ",
+      "code_hash": "5dd732f7f706854bf7a27e653eadb8c2",
+      "outputs": [
+        {
+          "type": "data",
+          "data": {
+            "text/markdown": "<span class=\"markdown prose dark:prose-invert contents\"><h2 id=\"7-real-data\">7. Real data</h2>\n<span class=\"paragraph\"><em>Deferred</em>, as in S1 to S3. A natural first dataset is a visual or auditory\nneuron recorded under white-noise stimulation, where the spatiotemporal receptive\nfield is the target. The simulator here can also stand in for one: swap in your\nown receptive field and stimulus statistics in <code>make_rf</code>.</span>\n<h2 id=\"8-interpretation\">8. Interpretation</h2>\n<ul>\n<li><strong>A penalty is a prior.</strong> Ridge, smoothness and L1 are three different beliefs about the receptive field, and MAP estimation makes the belief explicit.</li>\n<li><strong>The right prior is worth a lot of data, and the wrong one is worth little.</strong> Smoothness helps a smooth field and does nothing for a sparse one; L1 is the reverse.</li>\n<li><strong>Prior strength is a model-selection question.</strong> The evidence (from the Laplace approximation) chooses it from training data alone, and held-out likelihood confirms it.</li>\n<li><strong>Bias and variance trade off along <marimo-tex class=\"arithmatex\">||(\\alpha||)</marimo-tex>.</strong> The U-shaped error curve is the bias\u2013variance trade-off made visible.</li>\n<li><strong>What remains open:</strong> the MAP estimate is a single best guess. S5 uses the same curvature that powered the evidence to put <strong>error bars on decoded stimuli</strong>, and S13 shares one prior across many neurons (hierarchical models).</li>\n</ul>\n<h2 id=\"9-exercises\">9. Exercises</h2>\n<ol>\n<li><strong>Both at once.</strong> Add a ridge penalty to the smoothness prior (<code>smoothness_penalty(..., ridge=...)</code>). Does a mixture of beliefs beat each one alone on both receptive-field types?</li>\n<li><strong>Separate space and time.</strong> Give the smoothness prior different strengths along space and time (edit <code>smoothness_penalty</code> to take one strength per axis), and choose both by evidence. Which axis wants more smoothing?</li>\n<li><strong>Correlated stimulus.</strong> Use spatially correlated pixels (smooth the white noise across pixels). How does that change maximum likelihood, and which prior helps most? Compare with S2's whitened STA.</li>\n<li><strong>Evidence versus held-out likelihood.</strong> Over 20 seeds at 1 minute, how often do the two choices of <marimo-tex class=\"arithmatex\">||(\\alpha||)</marimo-tex> agree, and which one gives lower true error on average?</li>\n</ol></span>"
+          }
+        }
+      ],
+      "console": []
+    }
+  ]
+}

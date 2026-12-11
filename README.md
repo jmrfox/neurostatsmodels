@@ -41,6 +41,12 @@ Edit S4 (regularization and MAP estimates):
 uv run marimo edit marimo/s04_regularization/regularization.py
 ```
 
+Edit S5 (decoding with the Laplace approximation):
+
+```bash
+uv run marimo edit marimo/s05_laplace_decoding/laplace_decoding.py
+```
+
 Edit Project 1 (ITD / Fisher information):
 
 ```bash
